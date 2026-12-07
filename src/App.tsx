@@ -12,6 +12,7 @@ import Pronunciation from './pages/Pronunciation'
 import Quiz from './pages/Quiz'
 import ProgressPage from './pages/ProgressPage'
 import Profile from './pages/Profile'
+import UpdatePassword from './pages/UpdatePassword'
 import { Login, Register, Reset } from './pages/Auth'
 
 function Protected({ children }: { children: ReactNode }) {
@@ -43,6 +44,7 @@ export default function App() {
             <Route path="login" element={<Login />} />
             <Route path="register" element={<Register />} />
             <Route path="reset" element={<Reset />} />
+            <Route path="update-password" element={<UpdatePassword />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

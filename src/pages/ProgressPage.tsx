@@ -1,43 +1,97 @@
 import { STORIES } from '../data/content'
 import { accuracy, wpm } from '../lib/calc'
 import { useProgress } from '../lib/store'
-import { Card } from '../components/ui/card'
-import { Progress } from '../components/ui/progress'
+import { Progress as ProgressBar } from '../components/ui/progress'
+import { Reveal } from '../components/shared'
+import { SectionHead } from '../components/editorial'
 
 export default function ProgressPage() {
   const { progress } = useProgress()
   const doneCount = STORIES.filter(s => progress.completed[s.id]).length
-  const maxXp = Math.max(10, ...progress.history.map(h => h.xp))
+  const due = Object.values(progress.saved).filter(s => s.srs.dueAt <= Date.now()).length
+  const mastered = Object.values(progress.saved).filter(s => s.srs.intervalDays >= 6).length
+  // history stores XP per day; each typed line earns exactly 10 XP (see store.recordLine),
+  // so lines-per-day below is derived from real recorded activity, not invented.
+  const days = progress.history.slice(-14)
+  const maxLines = Math.max(1, ...days.map(h => h.xp / 10))
+
+  const aggregates = [
+    { label: 'الدقة الكلية', value: `${accuracy(progress.correctChars, progress.totalChars)}%`, note: 'من كل حرف كتبته' },
+    { label: 'السرعة المتوسطة', value: wpm(progress.correctChars, progress.elapsedMs), note: 'كلمة / دقيقة، متوسط كلي' },
+    { label: 'سطور كتبتها', value: progress.linesTyped, note: 'منذ بدايتك على هذا الجهاز' },
+    { label: 'أيام متتالية', value: progress.streak, note: 'سلسلة التزامك الحالية' },
+    { label: 'كلمات أتقنتها', value: mastered, note: `من ${Object.keys(progress.saved).length} محفوظة · ${due} مستحقة الآن` },
+    { label: 'قصص مكتملة', value: `${doneCount}/${STORIES.length}`, note: 'من مكتبة الموقع' },
+  ]
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
-      <h1 className="text-3xl font-bold text-zinc-900">تقدمي</h1>
-      <div className="mt-8 grid grid-cols-2 gap-4">
-        <Card className="p-5"><div className="en text-3xl font-bold" dir="ltr">{wpm(progress.correctChars, progress.elapsedMs)}</div><p className="mt-1 text-sm text-zinc-500">كلمة / دقيقة (متوسط كلي)</p></Card>
-        <Card className="p-5"><div className="en text-3xl font-bold" dir="ltr">{accuracy(progress.correctChars, progress.totalChars)}%</div><p className="mt-1 text-sm text-zinc-500">الدقة الكلية</p></Card>
-        <Card className="p-5"><div className="en text-3xl font-bold" dir="ltr">{Object.keys(progress.saved).length}</div><p className="mt-1 text-sm text-zinc-500">كلمات محفوظة</p></Card>
-        <Card className="p-5"><div className="en text-3xl font-bold" dir="ltr">{progress.streak}</div><p className="mt-1 text-sm text-zinc-500">أيام متتالية</p></Card>
-      </div>
+      <SectionHead eyebrow="Analytics" title="تقدمي" lead="أرقام صادقة من نشاطك الفعلي: مجاميع كلية ونشاط يومي مسجل، بلا رسوم مزيّفة." />
 
-      <Card className="mt-6 p-6">
-        <h2 className="font-semibold text-zinc-900">نشاط الأيام الأخيرة (XP)</h2>
-        {progress.history.length === 0
-          ? <p className="mt-3 text-sm text-zinc-400">لا نشاط بعد — اكتب أول سطر وسيظهر رسمك هنا.</p>
-          : <svg viewBox="0 0 320 120" className="mt-4 w-full" role="img" aria-label="رسم بياني لنشاط XP اليومي">
-              {progress.history.slice(-10).map((h, i, arr) => {
-                const bh = Math.max(4, (h.xp / maxXp) * 90)
-                const bw = 320 / Math.max(1, arr.length)
-                return <g key={h.day}><rect x={i * bw + 6} y={110 - bh} width={bw - 12} height={bh} rx="4" fill="#09090b" /><text x={i * bw + bw / 2} y={118} textAnchor="middle" fontSize="7" fill="#a1a1aa">{h.day.slice(5)}</text></g>
-              })}
-            </svg>}
-      </Card>
+      <Reveal>
+        <dl className="mt-10 grid grid-cols-2 gap-x-6 gap-y-8 border-y border-zinc-200 py-8 sm:grid-cols-3">
+          {aggregates.map(a => (
+            <div key={a.label}>
+              <dd className="en text-3xl font-extrabold text-zinc-900 sm:text-4xl" dir="ltr">{a.value}</dd>
+              <dt className="mt-1.5 font-medium text-zinc-900">{a.label}</dt>
+              <p className="mt-0.5 text-sm text-zinc-500">{a.note}</p>
+            </div>
+          ))}
+        </dl>
+      </Reveal>
 
-      <Card className="mt-6 p-6">
-        <h2 className="font-semibold text-zinc-900">إكمال المكتبة: {doneCount} من {STORIES.length}</h2>
-        <Progress value={(doneCount / STORIES.length) * 100} className="mt-4" />
-        <ul className="mt-4 space-y-2">
-          {STORIES.map(s => <li key={s.id} className="flex items-center justify-between text-sm"><span>{s.titleAr} <span className="en text-zinc-400" dir="ltr">({s.titleEn})</span></span><span className={progress.completed[s.id] ? 'font-medium text-green-700' : 'text-zinc-400'}>{progress.completed[s.id] ? 'مكتملة' : 'لم تكتمل'}</span></li>)}
-        </ul>
-      </Card>
+      <Reveal>
+        <section className="mt-10" aria-label="النشاط اليومي">
+          <h2 className="text-xl font-bold text-zinc-900">نشاطك اليومي — سطور كتبتها</h2>
+          {days.length === 0
+            ? <p className="mt-3 leading-8 text-zinc-500">لا نشاط مسجل بعد — اكتب أول سطر وسيبدأ رسمك هنا من يومك الأول.</p>
+            : <svg viewBox="0 0 320 130" className="mt-4 w-full" role="img" aria-label="رسم بياني لعدد السطور المكتوبة في كل يوم نشاط">
+                {days.map((h, i, arr) => {
+                  const lines = h.xp / 10
+                  const bh = Math.max(4, (lines / maxLines) * 88)
+                  const bw = 320 / Math.max(1, arr.length)
+                  return (
+                    <g key={h.day}>
+                      <rect x={i * bw + 5} y={104 - bh} width={bw - 10} height={bh} rx="4" fill={i === arr.length - 1 ? '#0f766e' : '#09090b'} />
+                      <text x={i * bw + bw / 2} y={100 - bh} textAnchor="middle" fontSize="8" fontWeight="700" fill="#09090b">{lines}</text>
+                      <text x={i * bw + bw / 2} y={118} textAnchor="middle" fontSize="7" fill="#71717a">{h.day.slice(5)}</text>
+                    </g>
+                  )
+                })}
+              </svg>}
+          <p className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm leading-7 text-zinc-600" role="note">
+            ملاحظة صادقة: نحتفظ حاليًا بمجاميعك الكلية وبنشاطك اليومي، ولا نسجّل بعدُ منحنى زمنيًا لدقتك وسرعتك جلسةً بجلسة — لذلك لا نعرض «تطور الدقة عبر الزمن» كرسم مزيّف. أرقامك الكلية أعلاه حقيقية ومحسوبة من كل ما كتبته.
+          </p>
+        </section>
+      </Reveal>
+
+      <Reveal>
+        <section className="mt-10" aria-label="إكمال القصص">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-xl font-bold text-zinc-900">إكمال المكتبة</h2>
+            <span className="text-sm font-medium text-zinc-500">{doneCount} من {STORIES.length} قصص وحوارات</span>
+          </div>
+          <ProgressBar value={(doneCount / STORIES.length) * 100} className="mt-4" />
+          <div className="mt-4 border-t border-zinc-200">
+            {STORIES.map(s => {
+              const at = progress.resume[s.id] ?? 0
+              const pct = progress.completed[s.id] ? 100 : Math.round((at / s.lines.length) * 100)
+              return (
+                <div key={s.id} className="flex items-center justify-between gap-4 border-b border-zinc-200 py-3.5 text-sm">
+                  <span className="min-w-0 truncate">{s.titleAr} <span className="en text-zinc-500" dir="ltr">({s.titleEn})</span></span>
+                  <span className="flex shrink-0 items-center gap-3">
+                    <span className="hidden w-28 sm:block"><ProgressBar value={pct} className="h-1.5" /></span>
+                    <span className={progress.completed[s.id] ? 'font-semibold text-green-700' : 'text-zinc-500'}>
+                      {progress.completed[s.id] ? 'مكتملة' : pct > 0 ? `وصلت السطر ${at + 1} من ${s.lines.length}` : 'لم تبدأ'}
+                    </span>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+          <p className="mt-4 text-sm leading-7 text-zinc-500">الدقة معروضة كمجموع كلي فقط، لأن الموقع لا يخزّن دقة كل قصة على حدة — لا نختلق أرقامًا غير مسجلة.</p>
+        </section>
+      </Reveal>
     </div>
   )
 }

@@ -6,7 +6,7 @@ import { Input } from '../components/ui/input'
 import { Card } from '../components/ui/card'
 import { Logo, NotConfigured } from '../components/shared'
 
-function Shell({ title, children }: { title: string; children: React.ReactNode }) {
+export function Shell({ title, children }: { title: string; children: React.ReactNode }) {
   const { configured } = useAuth()
   return (
     <div className="mx-auto max-w-md px-4 py-16 sm:px-6">
