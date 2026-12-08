@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { STORIES } from '../data/content'
-import { useProgress } from '../lib/store'
+import { localDay, useProgress } from '../lib/store'
 import { accuracy, wpm } from '../lib/calc'
 import { Button } from '../components/ui/button'
 import { Reveal } from '../components/shared'
@@ -39,17 +39,22 @@ export default function Dashboard() {
   const nextLine = (progress.resume[next.id] ?? 0) + 1
   const allDone = STORIES.every(s => progress.completed[s.id])
 
+  // Weekly activity uses the exact counted-line totals recorded per local
+  // day — never derived from XP (XP also comes from quizzes, reviews and
+  // bonuses, and line XP is accuracy-scaled). Days recorded before exact
+  // line tracking existed have no line count and render without a number.
   const week = useMemo(() => {
-    const days: { label: string; lines: number; today: boolean }[] = []
+    const days: { label: string; lines: number | null; today: boolean }[] = []
     for (let i = 6; i >= 0; i--) {
-      const d = new Date(Date.now() - i * 86400000)
-      const key = d.toISOString().slice(0, 10)
-      const xp = progress.history.find(h => h.day === key)?.xp ?? 0
-      days.push({ label: d.toLocaleDateString('ar', { weekday: 'short' }), lines: Math.round(xp / 10), today: i === 0 })
+      const d = new Date()
+      d.setDate(d.getDate() - i)
+      const key = localDay(d)
+      const entry = progress.history.find(h => h.day === key)
+      days.push({ label: d.toLocaleDateString('ar', { weekday: 'short' }), lines: entry?.lines ?? null, today: i === 0 })
     }
     return days
   }, [progress.history])
-  const weekMax = Math.max(1, ...week.map(d => d.lines))
+  const weekMax = Math.max(1, ...week.map(d => d.lines ?? 0))
 
   const stats = [
     { label: 'سطور أتقنت كتابتها', value: progress.linesTyped },
@@ -117,9 +122,9 @@ export default function Dashboard() {
             <div className="mt-6 flex h-36 items-end gap-2 sm:gap-3" dir="ltr">
               {week.map((d, i) => (
                 <div key={i} className="flex flex-1 flex-col items-center gap-2">
-                  <span className="en text-xs font-bold text-zinc-900">{d.lines > 0 ? d.lines : ''}</span>
+                  <span className="en text-xs font-bold text-zinc-900">{d.lines ? d.lines : ''}</span>
                   <div className="flex h-24 w-full items-end rounded-md bg-zinc-50">
-                    <div className={`week-bar w-full rounded-md ${d.today ? 'bg-teal-700' : 'bg-zinc-900'}`} style={{ height: `${Math.max(4, (d.lines / weekMax) * 100)}%` }} />
+                    <div className={`week-bar w-full rounded-md ${d.today ? 'bg-teal-700' : 'bg-zinc-900'}`} style={{ height: `${Math.max(4, ((d.lines ?? 0) / weekMax) * 100)}%` }} />
                   </div>
                   <span className={`text-xs ${d.today ? 'font-bold text-teal-800' : 'font-medium text-zinc-500'}`}>{d.label}</span>
                 </div>

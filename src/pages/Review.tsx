@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { schedule, type Grade } from '../lib/srs'
-import { speak, useProgress, type SavedWord } from '../lib/store'
+import { speak, useProgress, withXp, type SavedWord } from '../lib/store'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
@@ -26,11 +26,11 @@ export default function Review() {
   const grade = (g: Grade) => {
     if (!current || !attempted) return
     const xpGain = g === 'good' ? 5 : g === 'hard' ? 2 : 0
-    update(p => ({
-      ...p, xp: p.xp + xpGain,
+    update(p => withXp({
+      ...p, reviewsDone: p.reviewsDone + 1,
       saved: { ...p.saved, [current.en.toLowerCase()]: { ...current, srs: schedule(current.srs, g) } },
       pendingReviews: [...(p.pendingReviews ?? []), { word: current.en, grade: g, at: Date.now() }],
-    }))
+    }, xpGain, 'review'))
     setFlipped(false); setAnswer(''); setFeedback(''); setChecked(false)
   }
   const checkType = () => {

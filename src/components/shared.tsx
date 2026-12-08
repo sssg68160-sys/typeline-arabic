@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react'
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
+import { getSyncStatus, startAutoSync, subscribeSyncStatus, type SyncStatus } from '../lib/syncEngine'
 
 export function Logo({ size = 36 }: { size?: number }) {
   return (
@@ -24,8 +25,37 @@ const NAV = [
   { to: '/review', label: 'المراجعة' }, { to: '/pronunciation', label: 'النطق' },
   { to: '/progress', label: 'تقدمي' },
 ]
+
+const SYNC_LABEL: Record<SyncStatus, string> = {
+  idle: '', syncing: 'جارٍ المزامنة…', synced: 'متزامن', offline: 'غير متصل', failed: 'فشلت المزامنة — إعادة تلقائية',
+}
+/** Small honest sync-state indicator for signed-in users (header). */
+function SyncPill() {
+  const { user } = useAuth()
+  const [status, setStatus] = useState<SyncStatus>(getSyncStatus())
+  useEffect(() => subscribeSyncStatus(setStatus), [])
+  if (!user || status === 'idle') return null
+  const dot = status === 'synced' ? 'bg-teal-600' : status === 'syncing' ? 'bg-zinc-400 animate-pulse' : status === 'offline' ? 'bg-amber-500' : 'bg-red-500'
+  return (
+    <span className="hidden items-center gap-1.5 text-xs font-medium text-zinc-500 sm:inline-flex" role="status" aria-label={`حالة المزامنة: ${SYNC_LABEL[status]}`}>
+      <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />
+      {SYNC_LABEL[status]}
+    </span>
+  )
+}
+
 export function Layout() {
   const { user, signOut } = useAuth()
+  const loc = useLocation()
+  const [moreOpen, setMoreOpen] = useState(false)
+  // Background auto-sync for the signed-in user (login does the full
+  // pull-merge-push; this pushes later changes and tracks connectivity).
+  useEffect(() => {
+    if (!user) return
+    return startAutoSync(user.id)
+  }, [user?.id]) // eslint-disable-line
+  useEffect(() => { setMoreOpen(false) }, [loc.pathname])
+  const moreActive = ['/dashboard', '/pronunciation', '/profile'].includes(loc.pathname)
   return (
     <div className="min-h-screen bg-white text-zinc-950">
       <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/85 backdrop-blur">
@@ -34,7 +64,8 @@ export function Layout() {
           <nav className="hidden items-center gap-1 lg:flex" aria-label="التنقل الرئيسي">
             {NAV.slice(1).map(n => <NavLink key={n.to} to={n.to} className={({ isActive }) => `rounded-lg px-3 py-2 text-sm font-medium transition ${isActive ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-500 hover:text-zinc-900'}`}>{n.label}</NavLink>)}
           </nav>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            <SyncPill />
             {user
               ? <><Link to="/profile" className="hidden text-sm font-medium text-zinc-600 hover:text-zinc-900 sm:block">{user.email}</Link><button onClick={signOut} className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm font-medium hover:bg-zinc-50">خروج</button></>
               : <Link to="/login" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">دخول</Link>}
@@ -48,11 +79,29 @@ export function Layout() {
           <Link to="/privacy" className="text-sm font-medium text-zinc-500 hover:text-zinc-900">سياسة الخصوصية</Link>
         </div>
       </footer>
+      {/* Mobile: 4 primary sections + a "More" sheet exposing every section,
+          so nothing essential is hidden on small screens. */}
+      {moreOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-label="كل الأقسام">
+          <button className="absolute inset-0 h-full w-full bg-zinc-950/30" aria-label="إغلاق القائمة" onClick={() => setMoreOpen(false)} />
+          <div className="absolute inset-x-0 bottom-16 border-t border-zinc-200 bg-white p-4 pb-6 shadow-[0_-8px_30px_rgba(0,0,0,0.08)]">
+            <div className="grid grid-cols-2 gap-2">
+              {[{ to: '/dashboard', label: 'لوحتي' }, { to: '/pronunciation', label: 'النطق' }, { to: '/progress', label: 'تقدمي' }, { to: '/profile', label: 'حسابي' }, { to: '/privacy', label: 'سياسة الخصوصية' }].map(n => (
+                <NavLink key={n.to} to={n.to} className={({ isActive }) => `rounded-xl border px-4 py-3.5 text-sm font-medium ${isActive ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 text-zinc-800'}`}>{n.label}</NavLink>
+              ))}
+              {user
+                ? <button onClick={() => { setMoreOpen(false); void signOut() }} className="rounded-xl border border-zinc-200 px-4 py-3.5 text-start text-sm font-medium text-zinc-800">تسجيل الخروج</button>
+                : <Link to="/login" className="rounded-xl border border-zinc-200 px-4 py-3.5 text-sm font-medium text-zinc-800">تسجيل الدخول</Link>}
+            </div>
+          </div>
+        </div>
+      )}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur lg:hidden" aria-label="تنقل الجوال">
         <div className="grid grid-cols-5">
-          {[{ to: '/', label: 'الرئيسية' }, { to: '/stories', label: 'القصص' }, { to: '/vocabulary', label: 'كلماتي' }, { to: '/review', label: 'مراجعة' }, { to: '/progress', label: 'تقدمي' }].map(n => (
+          {[{ to: '/', label: 'الرئيسية' }, { to: '/stories', label: 'القصص' }, { to: '/vocabulary', label: 'كلماتي' }, { to: '/review', label: 'مراجعة' }].map(n => (
             <NavLink key={n.to} to={n.to} className={({ isActive }) => `py-3 text-center text-xs font-medium ${isActive ? 'text-zinc-900' : 'text-zinc-400'}`}>{n.label}</NavLink>
           ))}
+          <button onClick={() => setMoreOpen(o => !o)} aria-expanded={moreOpen} className={`py-3 text-center text-xs font-medium ${moreOpen || moreActive ? 'text-zinc-900' : 'text-zinc-400'}`}>المزيد</button>
         </div>
       </nav>
     </div>

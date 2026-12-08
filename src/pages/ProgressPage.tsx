@@ -1,5 +1,6 @@
 import { STORIES } from '../data/content'
 import { accuracy, wpm } from '../lib/calc'
+import { evaluateAchievements } from '../lib/achievements'
 import { useProgress } from '../lib/store'
 import { Progress as ProgressBar } from '../components/ui/progress'
 import { Reveal } from '../components/shared'
@@ -10,10 +11,12 @@ export default function ProgressPage() {
   const doneCount = STORIES.filter(s => progress.completed[s.id]).length
   const due = Object.values(progress.saved).filter(s => s.srs.dueAt <= Date.now()).length
   const mastered = Object.values(progress.saved).filter(s => s.srs.intervalDays >= 6).length
-  // history stores XP per day; each typed line earns exactly 10 XP (see store.recordLine),
-  // so lines-per-day below is derived from real recorded activity, not invented.
+  // Daily bars show the exact counted lines recorded for each day. Line XP
+  // is accuracy-scaled and XP also comes from quizzes/reviews/bonuses, so
+  // lines are NEVER derived from XP. Days recorded before exact line
+  // tracking existed carry no line count and show no number.
   const days = progress.history.slice(-14)
-  const maxLines = Math.max(1, ...days.map(h => h.xp / 10))
+  const maxLines = Math.max(1, ...days.map(h => h.lines ?? 0))
 
   const aggregates = [
     { label: 'الدقة الكلية', value: `${accuracy(progress.correctChars, progress.totalChars)}%`, note: 'من كل حرف كتبته' },
@@ -47,21 +50,36 @@ export default function ProgressPage() {
             ? <p className="mt-3 leading-8 text-zinc-500">لا نشاط مسجل بعد — اكتب أول سطر وسيبدأ رسمك هنا من يومك الأول.</p>
             : <svg viewBox="0 0 320 130" className="mt-4 w-full" role="img" aria-label="رسم بياني لعدد السطور المكتوبة في كل يوم نشاط">
                 {days.map((h, i, arr) => {
-                  const lines = h.xp / 10
+                  const lines = h.lines ?? 0
                   const bh = Math.max(4, (lines / maxLines) * 88)
                   const bw = 320 / Math.max(1, arr.length)
                   return (
                     <g key={h.day}>
                       <rect x={i * bw + 5} y={104 - bh} width={bw - 10} height={bh} rx="4" fill={i === arr.length - 1 ? '#0f766e' : '#09090b'} />
-                      <text x={i * bw + bw / 2} y={100 - bh} textAnchor="middle" fontSize="8" fontWeight="700" fill="#09090b">{lines}</text>
+                      <text x={i * bw + bw / 2} y={100 - bh} textAnchor="middle" fontSize="8" fontWeight="700" fill="#09090b">{h.lines ?? ''}</text>
                       <text x={i * bw + bw / 2} y={118} textAnchor="middle" fontSize="7" fill="#71717a">{h.day.slice(5)}</text>
                     </g>
                   )
                 })}
               </svg>}
           <p className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm leading-7 text-zinc-600" role="note">
-            ملاحظة صادقة: نحتفظ حاليًا بمجاميعك الكلية وبنشاطك اليومي، ولا نسجّل بعدُ منحنى زمنيًا لدقتك وسرعتك جلسةً بجلسة — لذلك لا نعرض «تطور الدقة عبر الزمن» كرسم مزيّف. أرقامك الكلية أعلاه حقيقية ومحسوبة من كل ما كتبته.
+            ملاحظة صادقة: عدد سطور كل يوم مسجّل فعليًا عند إكمال السطر، ولا يُشتق من نقاط الخبرة (فالنقاط تأتي أيضًا من الاختبارات والمراجعة والمكافآت). الأيام المسجلة قبل بدء التسجيل الدقيق للسطور تظهر دون رقم بدل اختلاق قيمة لها. ولا نعرض «تطور الدقة عبر الزمن» لأن الموقع لا يخزّن دقة كل جلسة على حدة — أرقامك الكلية أعلاه حقيقية ومحسوبة من كل ما كتبته.
           </p>
+        </section>
+      </Reveal>
+
+      <Reveal>
+        <section className="mt-10" aria-label="الإنجازات">
+          <h2 className="text-xl font-bold text-zinc-900">إنجازات موثّقة</h2>
+          <p className="mt-1 text-sm leading-6 text-zinc-500">كل إنجاز هنا مرتبط بسجل فعلي في نشاطك — لا يُمنح بمجرد فتح صفحة أو تقييم ذاتي.</p>
+          <div className="mt-4 border-t border-zinc-200">
+            {evaluateAchievements(progress).map(({ def, earned }) => (
+              <div key={def.code} className="flex items-center justify-between gap-4 border-b border-zinc-200 py-3.5 text-sm">
+                <span className={earned ? 'font-semibold text-zinc-900' : 'text-zinc-500'}>{def.labelAr}</span>
+                <span className={`shrink-0 ${earned ? 'font-semibold text-green-700' : 'text-zinc-400'}`}>{earned ? 'محقّق' : def.hintAr}</span>
+              </div>
+            ))}
+          </div>
         </section>
       </Reveal>
 

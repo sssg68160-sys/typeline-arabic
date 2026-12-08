@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { STORIES, type WordEntry } from '../data/content'
-import { speak, useProgress } from '../lib/store'
+import { markLineComplete, speak, useProgress } from '../lib/store'
 import { useAuth } from '../lib/auth'
-import { logTypingAttempt } from '../lib/sync'
+import { endLearningSession, logAttemptQueued, startLearningSession } from '../lib/sync'
 import { wpm as calcWpm, accuracy } from '../lib/calc'
 import { newSrs } from '../lib/srs'
 import { Button } from '../components/ui/button'
@@ -78,16 +78,33 @@ export default function Typing() {
   const story = STORIES.find(s => s.id === id) ?? STORIES[0]
   const { progress, recordLine, update } = useProgress()
   const { user } = useAuth()
-  /** Fire-and-forget cloud log of a counted attempt (signed-in users only). */
+  const sessionRef = useRef<string | null>(null)
+  /** Cloud log of a counted attempt (signed-in users only); failures are queued locally and flushed on the next sync — never lost, never blocking. */
   const logAttempt = (correct: number, total: number, ms: number, errors: number) => {
-    if (user) void logTypingAttempt(user.id, { storyId: story.id, lineEn: target, correct, total, errors, elapsedMs: ms })
+    if (user) void logAttemptQueued(user.id, { storyId: story.id, lineEn: target, correct, total, errors, elapsedMs: ms, sessionId: sessionRef.current })
   }
+  // Open a learning_sessions row for this visit and close it on exit, so
+  // attempts belong to a real session instead of floating unattached.
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+    startLearningSession(user.id, story.id).then(id => { if (!cancelled) sessionRef.current = id })
+    return () => {
+      cancelled = true
+      const id = sessionRef.current
+      sessionRef.current = null
+      if (id) void endLearningSession(id)
+    }
+  }, [user?.id, story.id]) // eslint-disable-line
   const [idx, setIdx] = useState(() => Math.min(progress.resume[story.id] ?? 0, story.lines.length - 1))
   const [mode, setMode] = useState<Mode>('guided')
   const [typed, setTyped] = useState('')
   const [phase, setPhase] = useState<Phase>('attempt')
   const [result, setResult] = useState<CheckResult | null>(null)
-  const [completedLines, setCompletedLines] = useState<number[]>([])
+  // Line completion is PERSISTENT (progress.completedLines): it survives
+  // refresh, logout and device changes, and re-completing a recorded line
+  // earns nothing twice.
+  const completedLines = progress.completedLines[story.id] ?? []
   const [tainted, setTainted] = useState<number[]>([])
   const [rate, setRate] = useState(1)
   const [selected, setSelected] = useState<WordEntry | null>(null)
@@ -129,12 +146,13 @@ export default function Typing() {
 
   const markComplete = (i: number) => {
     if (completedLines.includes(i)) return
-    const next = [...completedLines, i]
-    setCompletedLines(next)
-    if (next.length >= story.lines.length) {
-      update(p => ({ ...p, xp: p.xp + 25, completed: { ...p.completed, [story.id]: true }, resume: { ...p.resume, [story.id]: 0 } }))
-      setFinished(true)
-    }
+    let justFinished = false
+    update(p => {
+      const r = markLineComplete(p, story.id, i, story.lines.length)
+      justFinished = r.justCompletedStory
+      return r.progress
+    })
+    if (justFinished) setFinished(true)
   }
 
   /* Guided: advance is possible only with a perfectly correct line. */

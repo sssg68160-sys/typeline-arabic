@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
-import { loadProgress, localDay, LS_KEY, type PendingReview, type Progress, type SavedWord } from './store'
+import { loadProgress, localDay, LS_KEY, type PendingReview, type Progress, type QuizStat, type SavedWord } from './store'
+import { earnedCodes } from './achievements'
 
 export interface SyncResult { ok: boolean; message: string }
 
@@ -21,12 +22,18 @@ export interface CloudState {
   goals: CloudGoal[]
   profile: { displayName: string | null; level: string } | null
   /**
-   * The current schema (001_init.sql) has no columns for per-story completion
-   * or resume positions in user_progress, so pull never populates these; the
-   * merge still unions them if a future schema provides them.
+   * Per-story completion / resume / line-level completion / quiz stats /
+   * pronunciation award state. The base schema (001) has none of these;
+   * migration 003 added completed+resume and 004 added the rest, so pull
+   * degrades gracefully column-set by column-set (see pullCloudState).
    */
   completed?: Record<string, boolean>
   resume?: Record<string, number>
+  completedLines?: Record<string, number[]>
+  quizStats?: Record<string, QuizStat>
+  pronAwarded?: Record<string, string>
+  /** Sum of the user's xp_events amounts, or null when the table is absent (004 not applied). */
+  xpEventsSum: number | null
 }
 
 /* ------------------------------------------------------------ pull (cloud) */
@@ -41,18 +48,20 @@ export async function pullCloudState(userId: string): Promise<CloudState | null>
   try {
     const since = new Date()
     since.setDate(since.getDate() - 30)
-    // Progress is fetched separately so the completed/resume columns (added by
-    // migration 003) can fall back gracefully on a database that has not run
-    // 003 yet — sync must never break because of two optional columns.
-    let prog = await supabase.from('user_progress')
-      .select('xp, streak, lines_typed, correct_chars, total_chars, updated_at, completed, resume')
-      .eq('user_id', userId).maybeSingle()
-    if (prog.error) {
-      prog = await supabase.from('user_progress')
-        .select('xp, streak, lines_typed, correct_chars, total_chars, updated_at')
-        .eq('user_id', userId).maybeSingle()
+    // Progress is fetched separately so the optional jsonb columns can fall
+    // back gracefully on a database that has not run migration 003/004 yet —
+    // sync must never break because of optional columns. Widest set first.
+    const BASE = 'xp, streak, lines_typed, correct_chars, total_chars, updated_at'
+    const SELECTS = [
+      `${BASE}, completed, resume, completed_lines, quiz_stats, pron_state`,
+      `${BASE}, completed, resume`,
+      BASE,
+    ]
+    let prog = await supabase.from('user_progress').select(SELECTS[0]).eq('user_id', userId).maybeSingle()
+    for (let i = 1; prog.error && i < SELECTS.length; i++) {
+      prog = await supabase.from('user_progress').select(SELECTS[i]).eq('user_id', userId).maybeSingle()
     }
-    const [saved, goals, profile] = await Promise.all([
+    const [saved, goals, profile, xpEv] = await Promise.all([
       supabase.from('saved_words')
         .select('id, word, translation_ar, ipa, pos, source_line, interval_days, ease, reps, due_at')
         .eq('user_id', userId),
@@ -62,11 +71,18 @@ export async function pullCloudState(userId: string): Promise<CloudState | null>
       supabase.from('profiles')
         .select('display_name, level')
         .eq('id', userId).maybeSingle(),
+      // Optional (migration 004): a missing table must not fail the pull.
+      supabase.from('xp_events').select('amount').eq('user_id', userId),
     ])
     if (prog.error || saved.error || goals.error || profile.error) return null
+    const xpEventsSum = xpEv.error
+      ? null
+      : (xpEv.data ?? []).reduce((s, r) => s + Number((r as { amount: number }).amount), 0)
     const progRow = prog.data as null | {
       xp: number; streak: number; lines_typed: number; correct_chars: number; total_chars: number;
-      updated_at: string; completed?: Record<string, boolean> | null; resume?: Record<string, number> | null
+      updated_at: string; completed?: Record<string, boolean> | null; resume?: Record<string, number> | null;
+      completed_lines?: Record<string, number[]> | null; quiz_stats?: Record<string, QuizStat> | null;
+      pron_state?: Record<string, string> | null
     }
     return {
       progress: progRow ? {
@@ -76,6 +92,10 @@ export async function pullCloudState(userId: string): Promise<CloudState | null>
       } : null,
       completed: progRow?.completed ?? undefined,
       resume: progRow?.resume ?? undefined,
+      completedLines: progRow?.completed_lines ?? undefined,
+      quizStats: progRow?.quiz_stats ?? undefined,
+      pronAwarded: progRow?.pron_state ?? undefined,
+      xpEventsSum,
       savedWords: (saved.data ?? []).map(r => ({
         cloudId: r.id as string,
         en: r.word as string, ar: r.translation_ar as string,
@@ -101,22 +121,44 @@ export async function pullCloudState(userId: string): Promise<CloudState | null>
 /* ------------------------------------------------------------------- merge */
 
 /**
+ * XP reconciliation across devices. user_progress.xp is the counter of
+ * record; xp_events are an audit trail of the same awards (a subset record,
+ * never an additional source), so the reconciled total is the MAX of the
+ * known totals — summing them would double-count. The events sum only wins
+ * when it exceeds the stored counter, i.e. when a device flushed its events
+ * but its counter push failed.
+ */
+export function reconcileXp(localXp: number, cloudXp: number | null, xpEventsSum: number | null): number {
+  return Math.max(localXp, cloudXp ?? 0, xpEventsSum ?? 0)
+}
+
+/**
  * Merges cloud state into the local store and persists the result to
  * localStorage (the store's persistence mechanism). Guest/local data is never
- * wiped: counters take the max, saved words and completions are unioned, and
- * the more advanced SRS state wins per word.
+ * wiped. Conflict rules are per data type, not one global rule:
+ * - monotonic counters (lines/chars): max — they only ever grow;
+ * - XP: reconcileXp (max of counter-of-record and audit-trail sum);
+ * - completions / completed lines: set union — a completion can never unhappen;
+ * - resume positions: per-story max line index;
+ * - saved words: union, more advanced SRS state wins per word;
+ * - quiz stats: per type, the record with more attempts wins wholesale
+ *   (mixing attempts from one side with corrects from the other would
+ *   fabricate an accuracy);
+ * - pronunciation award days: per pair, the later day wins;
+ * - streak/lastDay: the side with the more recent activity day wins.
  */
 export function mergeIntoLocal(cloud: CloudState): Progress {
   const local = loadProgress()
   const today = localDay()
   const merged: Progress = { ...local }
 
+  merged.xp = reconcileXp(local.xp, cloud.progress?.xp ?? null, cloud.xpEventsSum)
   if (cloud.progress) {
-    merged.xp = Math.max(local.xp, cloud.progress.xp)
     merged.linesTyped = Math.max(local.linesTyped, cloud.progress.linesTyped)
     merged.correctChars = Math.max(local.correctChars, cloud.progress.correctChars)
     merged.totalChars = Math.max(local.totalChars, cloud.progress.totalChars)
   }
+  if (cloud.profile?.level) merged.level = cloud.profile.level
 
   // Streak: the cloud's most recent activity day comes from daily_goals
   // (fallback: user_progress.updated_at). If local activity is older, the
@@ -152,6 +194,30 @@ export function mergeIntoLocal(cloud: CloudState): Progress {
   }
   merged.resume = resume
 
+  // Completed lines: per-story set union (sorted) — line-level completions
+  // earned on any device are all preserved.
+  const completedLines: Record<string, number[]> = {}
+  const storyIds = new Set([...Object.keys(local.completedLines), ...Object.keys(cloud.completedLines ?? {})])
+  for (const sid of storyIds) {
+    completedLines[sid] = [...new Set([...(local.completedLines[sid] ?? []), ...((cloud.completedLines ?? {})[sid] ?? [])])].sort((a, b) => a - b)
+  }
+  merged.completedLines = completedLines
+
+  // Quiz stats: per type, keep the side with more attempts as a whole record.
+  const quizStats: Record<string, QuizStat> = { ...local.quizStats }
+  for (const [type, cs] of Object.entries(cloud.quizStats ?? {})) {
+    if (!quizStats[type] || cs.a > quizStats[type].a) quizStats[type] = cs
+  }
+  merged.quizStats = quizStats
+
+  // Pronunciation award days: per pair, the later day wins (ISO days compare
+  // lexicographically).
+  const pronAwarded: Record<string, string> = { ...local.pronAwarded }
+  for (const [key, day] of Object.entries(cloud.pronAwarded ?? {})) {
+    if (!pronAwarded[key] || day > pronAwarded[key]) pronAwarded[key] = day
+  }
+  merged.pronAwarded = pronAwarded
+
   // Saved words: union keyed like the store (lowercase English). For a word
   // present on both sides keep the more advanced SRS state: later due date,
   // then more repetitions.
@@ -168,8 +234,9 @@ export function mergeIntoLocal(cloud: CloudState): Progress {
   }
   merged.saved = saved
 
-  // history, quizAwarded and the pendingReviews outbox have no cloud columns;
-  // they stay exactly as local has them.
+  // history and quizAwarded have no cloud columns; they stay exactly as
+  // local has them. The pendingReviews / xpLog / pendingAttempts outboxes are
+  // also local-only until flushed by push.
   try { localStorage.setItem(LS_KEY, JSON.stringify(merged)) } catch { /* storage full/blocked: merged state still returned */ }
   return merged
 }
@@ -211,6 +278,51 @@ export async function flushPendingReviews(userId: string): Promise<{ ok: boolean
 }
 
 /**
+ * Flushes the local XP-event outbox into xp_events (migration 004). The
+ * event id is the table's primary key and the upsert ignores duplicates, so
+ * re-flushing after a crash can never double-count. A missing table (004 not
+ * applied yet) is a silent skip — events stay queued locally.
+ */
+export async function flushXpEvents(userId: string): Promise<{ ok: boolean; flushed: number }> {
+  if (!supabase) return { ok: false, flushed: 0 }
+  const events = loadProgress().xpLog
+  if (!events.length) return { ok: true, flushed: 0 }
+  const { error } = await supabase.from('xp_events').upsert(
+    events.map(e => ({ id: e.id, user_id: userId, amount: e.amount, reason: e.reason, created_at: new Date(e.at).toISOString() })),
+    { onConflict: 'id', ignoreDuplicates: true },
+  )
+  if (error) {
+    if (/xp_events|relation|does not exist|schema cache/i.test(error.message ?? '')) return { ok: true, flushed: 0 }
+    return { ok: false, flushed: 0 }
+  }
+  const current = loadProgress()
+  const remaining = current.xpLog.filter(e => !events.some(f => f.id === e.id))
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ ...current, xpLog: remaining })) } catch { /* ignore */ }
+  return { ok: true, flushed: events.length }
+}
+
+/**
+ * Flushes queued typing attempts (recorded while offline or after a failed
+ * insert) into typing_attempts. Only a fully successful batch is dequeued;
+ * on failure the queue stays intact for the next sync.
+ */
+export async function flushPendingAttempts(userId: string): Promise<{ ok: boolean; flushed: number }> {
+  if (!supabase) return { ok: false, flushed: 0 }
+  const queue = loadProgress().pendingAttempts
+  if (!queue.length) return { ok: true, flushed: 0 }
+  const { error } = await supabase.from('typing_attempts').insert(queue.map(a => ({
+    user_id: userId, session_id: a.sessionId, line_en: a.lineEn,
+    correct_chars: a.correct, total_chars: a.total, errors: a.errors, elapsed_ms: a.elapsedMs,
+    created_at: new Date(a.at).toISOString(),
+  })))
+  if (error) return { ok: false, flushed: 0 }
+  const current = loadProgress()
+  const remaining = current.pendingAttempts.filter(a => !queue.some(q => q.at === a.at && q.lineEn === a.lineEn))
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ ...current, pendingAttempts: remaining })) } catch { /* ignore */ }
+  return { ok: true, flushed: queue.length }
+}
+
+/**
  * Uploads the current local state. Every call's error is checked and named in
  * the returned message — success is only claimed when everything succeeded.
  */
@@ -221,20 +333,25 @@ export async function pushCloudState(userId: string): Promise<SyncResult> {
   const today = localDay()
   const doneToday = p.lastDay === today ? p.doneToday : 0
 
-  const { error: progErr0 } = await supabase.from('user_progress').upsert({
+  // Optional jsonb columns are stripped progressively if the database has
+  // not run migration 004 (completed_lines/quiz_stats/pron_state) or 003
+  // (completed/resume) yet, so core progress always syncs.
+  const fullRow: Record<string, unknown> = {
     user_id: userId, xp: p.xp, streak: p.streak, lines_typed: p.linesTyped,
     correct_chars: p.correctChars, total_chars: p.totalChars, updated_at: new Date().toISOString(),
     completed: p.completed, resume: p.resume,
-  })
-  let progErr = progErr0
-  if (progErr && /completed|resume|column/i.test(progErr.message ?? '')) {
-    // Database has not run migration 003 yet: retry without the two optional
-    // columns so core progress still syncs.
-    const retry = await supabase.from('user_progress').upsert({
-      user_id: userId, xp: p.xp, streak: p.streak, lines_typed: p.linesTyped,
-      correct_chars: p.correctChars, total_chars: p.totalChars, updated_at: new Date().toISOString(),
-    })
-    progErr = retry.error
+    completed_lines: p.completedLines, quiz_stats: p.quizStats, pron_state: p.pronAwarded,
+  }
+  let progErr = (await supabase.from('user_progress').upsert(fullRow)).error
+  if (progErr) {
+    const no004 = { ...fullRow }
+    delete no004.completed_lines; delete no004.quiz_stats; delete no004.pron_state
+    progErr = (await supabase.from('user_progress').upsert(no004)).error
+    if (progErr) {
+      const base = { ...no004 }
+      delete base.completed; delete base.resume
+      progErr = (await supabase.from('user_progress').upsert(base)).error
+    }
   }
   if (progErr) failures.push('بيانات التقدم')
 
@@ -256,6 +373,23 @@ export async function pushCloudState(userId: string): Promise<SyncResult> {
 
   const flush = await flushPendingReviews(userId)
   if (!flush.ok) failures.push('سجل المراجعات')
+
+  const xpFlush = await flushXpEvents(userId)
+  if (!xpFlush.ok) failures.push('سجل النقاط')
+
+  const attFlush = await flushPendingAttempts(userId)
+  if (!attFlush.ok) failures.push('محاولات الكتابة المعلّقة')
+
+  // Achievements: derived from verifiable records; the table's unique
+  // (user_id, code) constraint + ignoreDuplicates makes this idempotent.
+  const codes = earnedCodes(p)
+  if (codes.length) {
+    const { error: achErr } = await supabase.from('achievements').upsert(
+      codes.map(code => ({ user_id: userId, code })),
+      { onConflict: 'user_id,code', ignoreDuplicates: true },
+    )
+    if (achErr) failures.push('الإنجازات')
+  }
 
   if (failures.length) {
     return {
@@ -288,9 +422,9 @@ export async function migrateGuestProgress(userId: string): Promise<SyncResult> 
 
   const failures: string[] = []
   // Ensure the profiles row exists and carry the display name from the auth
-  // metadata when the user provided one (e.g. Google sign-in). The level
-  // column is deliberately untouched: the local store has no level field, so
-  // there is nothing to write back, and the DB default/existing value stands.
+  // metadata when the user provided one (e.g. Google sign-in). The level is
+  // written from the local store: mergeIntoLocal has just adopted the cloud
+  // level when one existed, so writing it back is consistent either way.
   let displayName: string | null = null
   try {
     const { data } = await supabase.auth.getUser()
@@ -298,7 +432,7 @@ export async function migrateGuestProgress(userId: string): Promise<SyncResult> 
     displayName = (typeof meta.full_name === 'string' && meta.full_name)
       || (typeof meta.name === 'string' && meta.name) || null
   } catch { /* metadata is best-effort only */ }
-  const profileRow: { id: string; display_name?: string } = { id: userId }
+  const profileRow: { id: string; display_name?: string; level: string } = { id: userId, level: loadProgress().level || 'A1' }
   if (displayName) profileRow.display_name = displayName
   const { error: profileErr } = await supabase.from('profiles').upsert(profileRow)
   if (profileErr) failures.push('الملف الشخصي')
@@ -343,6 +477,32 @@ export async function logTypingAttempt(userId: string, attempt: TypingAttemptInp
   return error
     ? { ok: false, message: `تعذّر تسجيل المحاولة: ${error.message}` }
     : { ok: true, message: 'تم تسجيل المحاولة.' }
+}
+
+/**
+ * Like logTypingAttempt, but a failed insert (offline, transient error) is
+ * queued in the local pendingAttempts outbox instead of being lost; the next
+ * pushCloudState flushes the queue. Never throws and never blocks learning.
+ */
+export async function logAttemptQueued(userId: string, attempt: TypingAttemptInput & { sessionId?: string | null }): Promise<void> {
+  if (!supabase) return
+  const { error } = await supabase.from('typing_attempts').insert({
+    user_id: userId,
+    session_id: attempt.sessionId ?? null,
+    line_en: attempt.lineEn,
+    correct_chars: attempt.correct,
+    total_chars: attempt.total,
+    errors: attempt.errors,
+    elapsed_ms: attempt.elapsedMs,
+  })
+  if (!error) return
+  const current = loadProgress()
+  const queue = [...current.pendingAttempts, {
+    lineEn: attempt.lineEn, correct: attempt.correct, total: attempt.total,
+    errors: attempt.errors, elapsedMs: attempt.elapsedMs,
+    sessionId: attempt.sessionId ?? null, at: Date.now(),
+  }].slice(-200)
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ ...current, pendingAttempts: queue })) } catch { /* ignore */ }
 }
 
 /**

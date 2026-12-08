@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { MINIMAL_PAIRS, type MinimalPair } from '../data/content'
-import { speak, useProgress } from '../lib/store'
+import { localDay, pronXpAvailable, speak, useProgress, withXp } from '../lib/store'
 import { Card } from '../components/ui/card'
 import { Button } from '../components/ui/button'
 import { Badge } from '../components/ui/badge'
@@ -17,7 +17,7 @@ interface ListenSession {
 }
 
 export default function Pronunciation() {
-  const { update } = useProgress()
+  const { progress, update } = useProgress()
   const [self, setSelf] = useState<Record<string, string>>({})
   const [session, setSession] = useState<ListenSession | null>(null)
 
@@ -32,8 +32,14 @@ export default function Pronunciation() {
   const pick = (p: MinimalPair, word: string) => {
     if (!session || session.done || session.picked) return
     const isCorrect = word === wordOf(p, session.target)
-    const firstAward = isCorrect && !session.awarded.includes(session.round)
-    if (firstAward) update(pr => ({ ...pr, xp: pr.xp + 2 }))
+    // Anti-farming cap: listening XP is earnable once per pair per day. The
+    // day is claimed on the FIRST award, so restarting the session (which
+    // used to reset the award tracker) earns nothing more today.
+    const today = localDay()
+    const firstAward = isCorrect && !session.awarded.includes(session.round) && pronXpAvailable(progress, session.pairKey, today)
+    if (firstAward) {
+      update(pr => withXp({ ...pr, pronAwarded: { ...pr.pronAwarded, [session.pairKey]: today } }, 2, 'listen'))
+    }
     setSession({
       ...session,
       picked: word,
@@ -115,7 +121,7 @@ export default function Pronunciation() {
                     {sess.picked && (
                       <div className="mt-3 flex items-center justify-between">
                         <p className={`text-sm font-medium ${sess.picked === heard ? 'text-green-700' : 'text-red-600'}`}>
-                          {sess.picked === heard ? 'صحيح — أحسنت (+2 XP)' : <>لم تكن تلك — الكلمة المنطوقة كانت <span className="en" dir="ltr">{heard}</span></>}
+                          {sess.picked === heard ? (sess.awarded.includes(sess.round) ? 'صحيح — أحسنت (+2 XP)' : 'صحيح — أحسنت (نقاط هذا الزوج تُحتسب مرة واحدة يوميًا)') : <>لم تكن تلك — الكلمة المنطوقة كانت <span className="en" dir="ltr">{heard}</span></>}
                         </p>
                         <Button onClick={() => nextRound(p)}>{sess.round + 1 >= ROUNDS ? 'عرض النتيجة' : 'الجولة التالية'}</Button>
                       </div>

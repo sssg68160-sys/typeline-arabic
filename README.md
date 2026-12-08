@@ -40,6 +40,13 @@ supabase/
   migrations/001_init.sql   12 tables, FKs, indexes, updated_at triggers, profile-on-signup
                             trigger, RLS enabled on all tables, owner-only policies
                             (auth.uid() = user_id), public read for content tables
+  migrations/002_content_sync.sql  Additive content sync (12 stories / 72 lines / 215 words)
+  migrations/003_progress_meta.sql user_progress.completed + resume (jsonb) — REQUIRED for
+                            per-story completion/resume sync
+  migrations/004_sync_integrity.sql user_progress.completed_lines + quiz_stats + pron_state
+                            (jsonb) and the xp_events audit table — REQUIRED for line-level
+                            completion sync and the XP ledger; the app degrades gracefully
+                            (core progress still syncs) until it is applied
   seed.sql                  Story/dialogue catalogue + pronunciation pairs (mirrors the app data)
 wrangler.toml         Cloudflare Workers Static Assets, SPA fallback
 ```
@@ -70,7 +77,11 @@ Without any `.env`, the app works completely in guest mode.
 ## Supabase setup (free plan)
 
 1. Create a free project at https://supabase.com.
-2. SQL Editor → run `supabase/migrations/001_init.sql`, then `supabase/seed.sql`.
+2. SQL Editor → run the migrations **in order**: `supabase/migrations/001_init.sql`,
+   `002_content_sync.sql`, `003_progress_meta.sql`, `004_sync_integrity.sql`, then
+   `supabase/seed.sql`. All migrations are additive and idempotent; 003 and 004 add the
+   user_progress columns the sync layer uses (the app still syncs core progress without
+   them, but line-level completion, quiz stats and the XP ledger need 004).
 3. Project Settings → API → copy the **Project URL** and **anon public key** into `.env`
    (copy `.env.example`). Never use or commit the `service_role` key.
 4. Authentication → Providers → Email: enabled by default. For Google, see below.
