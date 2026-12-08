@@ -229,7 +229,7 @@ export default function Typing() {
         {mode === 'guided' && (
           <p className="en text-xl leading-10 tracking-wide sm:text-2xl" dir="ltr" aria-label={target}>
             {target.split('').map((ch, i) => (
-              <span key={i} className={`char ${i < typed.length ? (typed[i] === ch ? 'char-correct pop' : 'char-wrong') : 'text-zinc-300'}`}>{ch}</span>
+              <span key={i} className={`char ${i < typed.length ? (typed[i] === ch ? 'char-correct pop' : 'char-wrong') : 'text-zinc-300'}`}>{ch === ' ' ? '\u00A0' : ch}</span>
             ))}
             <span className="caret-blink text-zinc-900">|</span>
           </p>

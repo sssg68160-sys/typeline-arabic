@@ -48,7 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     syncedUsers.add(userId)
     migrateGuestProgress(userId).then(r => {
       if (r.ok) setSyncMessage(r.message)
-      else console.warn('TypeLine sync:', r.message)
+      else console.warn('Line by Line sync:', r.message)
     })
   }, [session?.user?.id])
 

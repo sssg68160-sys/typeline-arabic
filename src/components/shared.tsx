@@ -12,7 +12,7 @@ export function Logo({ size = 36 }: { size?: number }) {
       </svg>
       <span className="leading-tight">
         <span className="block text-base font-bold text-zinc-900">سطر بسطر</span>
-        <span className="block text-[11px] font-medium tracking-wide text-zinc-500" dir="ltr">TypeLine Arabic</span>
+        <span className="block text-[11px] font-medium tracking-wide text-zinc-500" dir="ltr">Line by Line</span>
       </span>
     </span>
   )
@@ -30,7 +30,7 @@ export function Layout() {
     <div className="min-h-screen bg-white text-zinc-950">
       <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <Link to="/" aria-label="TypeLine Arabic"><Logo /></Link>
+          <Link to="/" aria-label="Line by Line"><Logo /></Link>
           <nav className="hidden items-center gap-1 lg:flex" aria-label="التنقل الرئيسي">
             {NAV.slice(1).map(n => <NavLink key={n.to} to={n.to} className={({ isActive }) => `rounded-lg px-3 py-2 text-sm font-medium transition ${isActive ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-500 hover:text-zinc-900'}`}>{n.label}</NavLink>)}
           </nav>
@@ -41,7 +41,13 @@ export function Layout() {
           </div>
         </div>
       </header>
-      <main className="pb-24 lg:pb-0"><Outlet /></main>
+      <main className="pb-24 lg:pb-10"><Outlet /></main>
+      <footer className="hidden border-t border-zinc-200 py-6 lg:block">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6">
+          <p className="text-sm text-zinc-500">سطر بسطر — تعلّم الإنجليزية بكتابة القصص</p>
+          <Link to="/privacy" className="text-sm font-medium text-zinc-500 hover:text-zinc-900">سياسة الخصوصية</Link>
+        </div>
+      </footer>
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur lg:hidden" aria-label="تنقل الجوال">
         <div className="grid grid-cols-5">
           {[{ to: '/', label: 'الرئيسية' }, { to: '/stories', label: 'القصص' }, { to: '/vocabulary', label: 'كلماتي' }, { to: '/review', label: 'مراجعة' }, { to: '/progress', label: 'تقدمي' }].map(n => (

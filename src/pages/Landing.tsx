@@ -43,7 +43,7 @@ function DemoStrip() {
         </button>
         <p className="en text-xl leading-9 sm:text-2xl sm:leading-10" dir="ltr" aria-hidden="true">
           {target.split('').map((ch, i) => (
-            <span key={i} className={i < typed.length ? (typed[i] === ch ? 'char char-correct' : 'char char-wrong') : 'text-zinc-500'}>{ch}</span>
+            <span key={i} className={i < typed.length ? (typed[i] === ch ? 'char char-correct' : 'char char-wrong') : 'text-zinc-500'}>{ch === ' ' ? '\u00A0' : ch}</span>
           ))}
         </p>
       </div>

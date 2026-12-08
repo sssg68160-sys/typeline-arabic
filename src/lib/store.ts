@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Grade, SrsState } from './srs'
 
+// Storage key kept from the first release so existing learners keep their saved progress.
 export const LS_KEY = 'typeline_ar_v1'
 export interface SavedWord { en: string; ar: string; ipa: string; pos: string; source: string; srs: SrsState }
 export interface PendingReview { word: string; grade: Grade; at: number }

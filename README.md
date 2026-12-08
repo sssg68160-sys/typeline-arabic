@@ -1,4 +1,4 @@
-# سطر بسطر — TypeLine Arabic
+# سطر بسطر — Line by Line
 
 A production React + TypeScript application for **Arabic speakers learning English (Arabic → English only)**.
 Learners listen to a line, read its Arabic meaning, type the English sentence letter-by-letter with instant
