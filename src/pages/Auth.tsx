@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
+import { GOOGLE_ERROR_KEY } from '../lib/google'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Card } from '../components/ui/card'
@@ -28,6 +29,11 @@ function useForm() {
 export function Login() {
   const { signIn, signInGoogle, configured } = useAuth()
   const f = useForm(); const nav = useNavigate()
+  useEffect(() => {
+    const msg = sessionStorage.getItem(GOOGLE_ERROR_KEY)
+    if (msg) { sessionStorage.removeItem(GOOGLE_ERROR_KEY); f.setError(msg) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const submit = async (e: FormEvent) => {
     e.preventDefault(); f.setBusy(true); f.setError('')
     const err = await signIn(f.email, f.password)

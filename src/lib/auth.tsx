@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { Session, User } from '@supabase/supabase-js'
 import { supabase, supabaseConfigured } from './supabase'
 import { migrateGuestProgress } from './sync'
+import { startGoogleSignIn, handleGoogleRedirect, GOOGLE_ERROR_KEY } from './google'
 
 interface AuthCtx {
   user: User | null; session: Session | null; loading: boolean; configured: boolean;
@@ -29,7 +30,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!supabase) { setLoading(false); return }
-    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false) })
+    const sb = supabase
+    // If we just returned from Google, exchange the id_token for a session
+    // first; an error is stashed for the login page to display.
+    handleGoogleRedirect()
+      .then(msg => { if (msg) sessionStorage.setItem(GOOGLE_ERROR_KEY, msg) })
+      .catch(() => {})
+      .finally(() => {
+        sb.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false) })
+      })
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s)
       // A recovery link signs the user in with a PASSWORD_RECOVERY event:
@@ -57,7 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user: session?.user ?? null, session, loading, configured: supabaseConfigured, syncMessage,
     signIn: async (e, p) => supabase ? err((await supabase.auth.signInWithPassword({ email: e, password: p })).error) : 'Supabase is not configured.',
     signUp: async (e, p) => supabase ? err((await supabase.auth.signUp({ email: e, password: p })).error) : 'Supabase is not configured.',
-    signInGoogle: async () => supabase ? err((await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })).error) : 'Supabase is not configured.',
+    signInGoogle: async () => supabase ? startGoogleSignIn() : 'Supabase is not configured.',
     signOut: async () => { await supabase?.auth.signOut() },
     resetPassword: async e => supabase ? err((await supabase.auth.resetPasswordForEmail(e, { redirectTo: `${window.location.origin}/update-password` })).error) : 'Supabase is not configured.',
   }
